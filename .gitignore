@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+models/
+work/
+recap-skill.zip
+input/*.mp4
+input/*.mkv
+input/*.mov
+input/*.webm
+input/*.avi
+output/*.mp4

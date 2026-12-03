@@ -1,0 +1,493 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Recap Studio — Burmese Video Recap Pipeline (recap-skill)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+Myanmar:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">▶</div>
+        <div>
+          <div class="brand-title">Recap Studio <span class="badge badge-skill">recap-skill</span></div>
+          <div class="brand-sub">Automated Burmese Video Recap Pipeline — 6-Stage Studio</div>
+        </div>
+      </div>
+      <div class="topbar-right">
+        <div id="env-pills" class="env-pills"></div>
+        <button id="open-backend-btn" class="btn btn-xs btn-ghost" title="Configure remote backend URL for Vercel deployment">⚙ Backend</button>
+        <div id="auth-box" class="auth-box hidden">
+          <input id="access-token-input" type="password" placeholder="Access token" autocomplete="off" />
+          <button id="save-token-btn" class="btn btn-sm btn-ghost">Unlock</button>
+        </div>
+      </div>
+    </header>
+
+    <div id="backend-banner" class="backend-banner hidden">
+      <span><strong>Remote Backend Required:</strong> This frontend is hosted separately (e.g., Vercel). Connect your Docker backend URL (Railway / Render / Fly.io / VPS) to run <code>recap-skill</code>.</span>
+      <button id="banner-backend-btn" class="btn btn-xs btn-primary">Connect Backend URL</button>
+    </div>
+
+    <div class="workspace-grid">
+      <!-- Left Sidebar: Upload + Jobs -->
+      <aside class="sidebar">
+        <section class="panel upload-panel">
+          <div class="panel-header">
+            <h2>New Recap Project</h2>
+            <span id="max-upload-label" class="muted small">MP4 / MKV / MOV</span>
+          </div>
+          <div id="dropzone" class="dropzone" tabindex="0">
+            <input id="video-file-input" type="file" accept=".mp4,.mkv,.mov,.webm,.avi,.m4v,video/*" hidden />
+            <div class="dropzone-icon">🎬</div>
+            <div class="dropzone-title">Drop source video here</div>
+            <div class="dropzone-hint">or click to browse from your device</div>
+          </div>
+          <div id="upload-progress-wrap" class="progress-wrap hidden">
+            <div class="progress-label">
+              <span id="upload-filename">Uploading...</span>
+              <span id="upload-pct">0%</span>
+            </div>
+            <div class="progress-bar"><div id="upload-bar-fill" class="progress-fill"></div></div>
+          </div>
+
+          <div id="input-videos-section" class="input-videos hidden">
+            <label class="field-label" for="input-video-select">Or pick from server <code>input/</code></label>
+            <div class="inline-row">
+              <select id="input-video-select"></select>
+              <button id="use-input-btn" class="btn btn-sm btn-secondary">Load</button>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel jobs-panel">
+          <div class="panel-header">
+            <h2>Projects</h2>
+            <button id="refresh-jobs-btn" class="btn btn-xs btn-ghost" title="Refresh projects">↻</button>
+          </div>
+          <div id="jobs-list" class="jobs-list">
+            <div class="empty-state small">No recap projects yet. Upload a video to start.</div>
+          </div>
+        </section>
+      </aside>
+
+      <!-- Main Content -->
+      <main class="main-area">
+        <!-- Empty Welcome State -->
+        <section id="welcome-view" class="panel welcome-card">
+          <div class="welcome-badge">Powered by <code>recap-skill</code></div>
+          <h1>Turn Any Foreign Video into a Natural Burmese Recap</h1>
+          <p class="welcome-desc">
+            Upload a foreign-language video on the left to run the full 6-stage <code>recap-skill</code> pipeline
+            with automatic Whisper language detection, natural Myanmar Unicode storytelling translation,
+            synchronized Edge-TTS narration, UVR vocal removal, and explicit subtitle controls.
+          </p>
+          <div class="feature-grid">
+            <div class="feature-item">
+              <div class="feature-num">01</div>
+              <h3>Analyze & Detect</h3>
+              <p>Extracts audio, timestamps, spoken language, and visual keyframes via <code>analyze_video.py</code>.</p>
+            </div>
+            <div class="feature-item">
+              <div class="feature-num">02</div>
+              <h3>Burmese Script Studio</h3>
+              <p>Auto-translate via Gemini API using <code>burmese-recap-style.md</code> or edit/import directly in the browser.</p>
+            </div>
+            <div class="feature-item">
+              <div class="feature-num">03–04</div>
+              <h3>Voiceover & Vocal Removal</h3>
+              <p>Synthesizes paced Burmese neural voices and strips original speech while preserving BGM & SFX.</p>
+            </div>
+            <div class="feature-item">
+              <div class="feature-num">05–06</div>
+              <h3>Subtitle Gate & MP4 Export</h3>
+              <p>Preview subtitle blur masks, choose Burmese captions explicitly, and download your finished MP4.</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- Active Job Studio -->
+        <div id="studio-view" class="studio-view hidden">
+          <!-- Job Header -->
+          <div class="job-header panel">
+            <div class="job-header-left">
+              <h1 id="job-title">Untitled Project</h1>
+              <div id="job-meta-pills" class="meta-pills"></div>
+            </div>
+            <div class="job-header-actions">
+              <span id="job-status-badge" class="status-pill">Idle</span>
+              <button id="delete-job-btn" class="btn btn-sm btn-danger-ghost">Delete Project</button>
+            </div>
+          </div>
+
+          <div id="job-error-banner" class="alert alert-error hidden"></div>
+
+          <!-- 6-Stage Stepper -->
+          <nav class="stepper" aria-label="Pipeline Stages">
+            <button class="step-tab active" data-stage="1"><span class="step-num">1</span><span class="step-name">Analyze</span><span class="step-dot" data-dot="stage1"></span></button>
+            <button class="step-tab" data-stage="2"><span class="step-num">2</span><span class="step-name">Burmese Script</span><span class="step-dot" data-dot="stage2"></span></button>
+            <button class="step-tab" data-stage="3"><span class="step-num">3</span><span class="step-name">Voiceover</span><span class="step-dot" data-dot="stage3"></span></button>
+            <button class="step-tab" data-stage="4"><span class="step-num">4</span><span class="step-name">Audio Sync</span><span class="step-dot" data-dot="stage4"></span></button>
+            <button class="step-tab" data-stage="5"><span class="step-num">5</span><span class="step-name">Subtitle Gate</span><span class="step-dot" data-dot="stage5"></span></button>
+            <button class="step-tab" data-stage="6"><span class="step-num">6</span><span class="step-name">Render & Export</span><span class="step-dot" data-dot="stage6"></span></button>
+          </nav>
+
+          <!-- STAGE 1 -->
+          <section class="panel stage-panel" id="stage-panel-1">
+            <div class="stage-head">
+              <div>
+                <h2>Stage 1 — Video Analysis & Language Detection</h2>
+                <p class="muted">Extracts audio, detects the spoken source language with <code>faster-whisper</code>, and samples visual keyframes.</p>
+              </div>
+              <button id="run-stage1-btn" class="btn btn-primary">Run Stage 1 Analysis</button>
+            </div>
+
+            <div class="controls-grid">
+              <div class="field">
+                <label class="field-label" for="s1-whisper-model">Whisper Model</label>
+                <select id="s1-whisper-model">
+                  <option value="tiny">tiny (fastest)</option>
+                  <option value="base">base</option>
+                  <option value="small" selected>small (balanced)</option>
+                  <option value="medium">medium (higher accuracy)</option>
+                  <option value="large-v3">large-v3 (best, GPU recommended)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label class="field-label" for="s1-device">Inference Device</label>
+                <select id="s1-device">
+                  <option value="cpu" selected>CPU (int8)</option>
+                  <option value="cuda">CUDA GPU (float16)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label class="field-label" for="s1-keyframes">Visual Keyframes</label>
+                <input id="s1-keyframes" type="number" min="1" max="30" value="12" />
+              </div>
+              <div class="field checkbox-field">
+                <label class="checkbox-label">
+                  <input id="s1-skip-asr" type="checkbox" />
+                  <span>Skip Whisper ASR (silent video / manual script)</span>
+                </label>
+              </div>
+            </div>
+
+            <div id="s1-results" class="sub-section hidden">
+              <div class="stats-row" id="s1-stats"></div>
+              <h3>Sampled Visual Keyframes</h3>
+              <div id="s1-keyframes-grid" class="keyframes-grid"></div>
+              <div class="sub-header">
+                <h3>Detected Transcript Segments</h3>
+                <button class="btn btn-sm btn-primary" data-jump-stage="2">Continue to Stage 2 →</button>
+              </div>
+              <div id="s1-transcript-preview" class="transcript-list"></div>
+            </div>
+          </section>
+
+          <!-- STAGE 2 -->
+          <section class="panel stage-panel hidden" id="stage-panel-2">
+            <div class="stage-head">
+              <div>
+                <h2>Stage 2 — Burmese Recap Translation & Script Studio</h2>
+                <p class="muted">Generates natural Myanmar Unicode storytelling narration following <code>burmese-recap-style.md</code>, or edit/import directly.</p>
+              </div>
+              <div class="btn-group">
+                <button id="copy-prompt-btn" class="btn btn-secondary">Copy Prompt (No API Key)</button>
+                <button id="open-import-btn" class="btn btn-secondary">Import JSON</button>
+                <button id="run-stage2-btn" class="btn btn-primary">Auto-Translate with Gemini</button>
+              </div>
+            </div>
+
+            <div class="controls-grid">
+              <div class="field">
+                <label class="field-label" for="s2-model">Gemini Model</label>
+                <select id="s2-model">
+                  <option value="gemini-2.5-flash" selected>gemini-2.5-flash (fast & natural)</option>
+                  <option value="gemini-2.5-pro">gemini-2.5-pro (highest nuance)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label class="field-label" for="s2-voice">Target Narrator Voice</label>
+                <select id="s2-voice">
+                  <option value="my-MM-NilarNeural">Nilar (Female — my-MM-NilarNeural)</option>
+                  <option value="my-MM-ThihaNeural">Thiha (Male — my-MM-ThihaNeural)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label class="field-label" for="s2-api-key">
+                  Gemini API Key <span id="s2-key-status" class="muted small"></span>
+                </label>
+                <input id="s2-api-key" type="password" placeholder="Optional override (uses server .env if blank)" autocomplete="off" />
+              </div>
+              <div class="field checkbox-field">
+                <label class="checkbox-label">
+                  <input id="s2-include-keyframes" type="checkbox" checked />
+                  <span>Send visual keyframes to Gemini for scene context</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="field" style="margin-top: 12px;">
+              <label class="field-label" for="s2-custom-instructions">Optional Style Direction</label>
+              <input id="s2-custom-instructions" type="text" placeholder="e.g. Suspenseful movie recap tone, refer to the protagonist as ကောင်လေး..." />
+            </div>
+
+            <!-- Interactive Burmese Script Editor -->
+            <div class="sub-section">
+              <div class="sub-header">
+                <div>
+                  <h3>Interactive Burmese Script Editor (<span id="s2-seg-count">0</span> segments)</h3>
+                  <span class="muted small">Strict UTF-8 Myanmar Unicode • Keep ~3.5–4.5 syllables/sec per timestamp window</span>
+                </div>
+                <div class="btn-group">
+                  <button id="add-segment-btn" class="btn btn-sm btn-ghost">+ Add Segment</button>
+                  <button id="save-script-btn" class="btn btn-sm btn-success">Save & Validate Script</button>
+                  <button class="btn btn-sm btn-primary" data-jump-stage="3">Next: Stage 3 →</button>
+                </div>
+              </div>
+              <div id="s2-validation-msg" class="alert hidden"></div>
+              <div id="script-editor-list" class="script-editor-list">
+                <div class="empty-state">Run Gemini Auto-Translate, import a <code>recap_script.json</code>, or add segments manually.</div>
+              </div>
+            </div>
+          </section>
+
+          <!-- STAGE 3 -->
+          <section class="panel stage-panel hidden" id="stage-panel-3">
+            <div class="stage-head">
+              <div>
+                <h2>Stage 3 — Burmese Voiceover Synthesis</h2>
+                <p class="muted">Synthesizes neural Myanmar voice clips with automatic timing fit via <code>synthesize_voiceover.py</code>.</p>
+              </div>
+              <button id="run-stage3-btn" class="btn btn-primary">Synthesize Voiceover Clips</button>
+            </div>
+
+            <div class="controls-grid">
+              <div class="field">
+                <label class="field-label" for="s3-voice">Burmese Neural Voice</label>
+                <select id="s3-voice">
+                  <option value="my-MM-NilarNeural">Nilar (Female — my-MM-NilarNeural)</option>
+                  <option value="my-MM-ThihaNeural">Thiha (Male — my-MM-ThihaNeural)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label class="field-label" for="s3-base-rate">Base TTS Rate Boost (%)</label>
+                <input id="s3-base-rate" type="number" min="-10" max="30" value="4" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="s3-max-atempo">Max FFmpeg atempo</label>
+                <input id="s3-max-atempo" type="number" min="1.0" max="1.5" step="0.02" value="1.28" />
+              </div>
+              <div class="field checkbox-field">
+                <label class="checkbox-label">
+                  <input id="s3-force" type="checkbox" />
+                  <span>Force re-synthesize all cached clips</span>
+                </label>
+              </div>
+            </div>
+
+            <div id="s3-results" class="sub-section hidden">
+              <div class="sub-header">
+                <div id="s3-summary" class="meta-pills"></div>
+                <button class="btn btn-sm btn-primary" data-jump-stage="4">Continue to Stage 4 →</button>
+              </div>
+              <div id="s3-clips-list" class="clips-list"></div>
+            </div>
+          </section>
+
+          <!-- STAGE 4 -->
+          <section class="panel stage-panel hidden" id="stage-panel-4">
+            <div class="stage-head">
+              <div>
+                <h2>Stage 4 — Chronological Audio Sync & Original Voice Removal</h2>
+                <p class="muted">Removes original spoken vocals via UVR MDX-Net while preserving BGM & SFX (or mutes background cleanly).</p>
+              </div>
+              <button id="run-stage4-btn" class="btn btn-primary">Sync & Mix Final Audio</button>
+            </div>
+
+            <div class="controls-grid">
+              <div class="field">
+                <label class="field-label" for="s4-bg-mode">Original Voice Removal Policy</label>
+                <select id="s4-bg-mode">
+                  <option value="remove_vocals" selected>Remove original vocals, keep BGM & SFX (Recommended)</option>
+                  <option value="mute_bg">Mute original background completely (voiceover only)</option>
+                  <option value="keep_original_bg">Keep ducked original audio track</option>
+                </select>
+              </div>
+              <div class="field">
+                <label class="field-label" for="s4-bg-vol">BGM Volume During Narration (<span id="s4-bg-vol-val">0.32</span>)</label>
+                <input id="s4-bg-vol" type="range" min="0" max="1" step="0.02" value="0.32" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="s4-bg-idle">BGM Volume During Pauses (<span id="s4-bg-idle-val">0.62</span>)</label>
+                <input id="s4-bg-idle" type="range" min="0" max="1" step="0.02" value="0.62" />
+              </div>
+              <div class="field">
+                <label class="field-label" for="s4-vo-gain">Voiceover Gain (<span id="s4-vo-gain-val">1.05</span>x)</label>
+                <input id="s4-vo-gain" type="range" min="0.5" max="1.8" step="0.05" value="1.05" />
+              </div>
+            </div>
+
+            <div id="s4-results" class="sub-section hidden">
+              <div class="sub-header">
+                <h3>Final Synchronized Audio Mix (<code>audio_final.wav</code>)</h3>
+                <button class="btn btn-sm btn-primary" data-jump-stage="5">Proceed to Stage 5 Subtitle Gate →</button>
+              </div>
+              <audio id="s4-audio-player" controls class="full-audio"></audio>
+            </div>
+          </section>
+
+          <!-- STAGE 5 -->
+          <section class="panel stage-panel hidden" id="stage-panel-5">
+            <div class="stage-head">
+              <div>
+                <h2>Stage 5 — Mandatory Subtitle Consent Gate</h2>
+                <p class="muted">Per <code>recap-skill</code> rules, explicitly confirm both options below before rendering. Neither option is assumed automatically.</p>
+              </div>
+              <button id="confirm-stage5-btn" class="btn btn-primary" disabled>Continue to Stage 6 Render →</button>
+            </div>
+
+            <div class="consent-grid">
+              <div class="consent-card">
+                <div class="consent-q">1. Blur existing subtitles in the video?</div>
+                <p class="muted small">Detects burned-in foreign subtitles and applies a clean Gaussian blur mask, or leaves video frames untouched.</p>
+                <div class="choice-row">
+                  <button type="button" class="choice-btn" data-consent="blur" data-val="true">Yes — Blur original subtitles</button>
+                  <button type="button" class="choice-btn" data-consent="blur" data-val="false">No — Keep original frames untouched</button>
+                </div>
+              </div>
+
+              <div class="consent-card">
+                <div class="consent-q">2. Add Burmese subtitles to the video?</div>
+                <p class="muted small">Renders time-synced Myanmar Unicode lower-third captions, or exports clean narration-only video.</p>
+                <div class="choice-row">
+                  <button type="button" class="choice-btn" data-consent="subs" data-val="true">Yes — Add Burmese subtitles</button>
+                  <button type="button" class="choice-btn" data-consent="subs" data-val="false">No — Audio narration only</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Blur Preview Tool (shown when Blur = Yes) -->
+            <div id="blur-preview-studio" class="sub-section hidden">
+              <div class="sub-header">
+                <div>
+                  <h3>Original Subtitle Blur Preview & Box Calibration</h3>
+                  <span class="muted small">Auto-detect the lower-third subtitle band or fine-tune <code>x,y,w,h</code> coordinates.</span>
+                </div>
+                <button id="generate-blur-preview-btn" class="btn btn-secondary">Generate Blur Preview</button>
+              </div>
+
+              <div class="controls-grid">
+                <div class="field">
+                  <label class="field-label" for="s5-blur-box">Blur Box (<code>x,y,w,h</code> — leave blank to auto-detect)</label>
+                  <input id="s5-blur-box" type="text" placeholder="Auto-detect" />
+                </div>
+                <div class="field">
+                  <label class="field-label" for="s5-blur-sigma">Blur Strength Sigma (<span id="s5-sigma-val">18</span>)</label>
+                  <input id="s5-blur-sigma" type="range" min="6" max="40" step="2" value="18" />
+                </div>
+              </div>
+
+              <div id="blur-preview-img-wrap" class="preview-frame-wrap hidden">
+                <img id="blur-preview-img" alt="Subtitle blur detection preview" />
+                <div class="muted small" id="blur-box-caption"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- STAGE 6 -->
+          <section class="panel stage-panel hidden" id="stage-panel-6">
+            <div class="stage-head">
+              <div>
+                <h2>Stage 6 — Conditional Rendering & MP4 Export</h2>
+                <p class="muted">Composites synchronized Burmese voiceover + your exact Stage 5 subtitle choices via <code>render_recap.py</code>.</p>
+              </div>
+              <button id="run-stage6-btn" class="btn btn-primary" disabled>Render Final MP4</button>
+            </div>
+
+            <div id="s6-consent-summary" class="consent-summary"></div>
+
+            <div id="s6-results" class="sub-section hidden">
+              <div class="sub-header">
+                <div>
+                  <h3>Finished Burmese Recap Video</h3>
+                  <span id="s6-output-meta" class="muted small"></span>
+                </div>
+                <a id="download-mp4-btn" class="btn btn-success" href="#" download>⬇ Download MP4</a>
+              </div>
+              <video id="s6-video-player" controls class="final-video"></video>
+
+              <div id="s6-verify-wrap" class="hidden">
+                <h3 style="margin-top: 16px;">Post-Render Verification Frames</h3>
+                <div id="s6-verify-grid" class="verify-grid"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- Live Pipeline Logs -->
+          <section class="panel logs-panel">
+            <div class="panel-header">
+              <h2>Live Pipeline Logs</h2>
+              <button id="clear-logs-view-btn" class="btn btn-xs btn-ghost">Clear View</button>
+            </div>
+            <pre id="logs-output" class="logs-output">Waiting for pipeline activity...</pre>
+          </section>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Import JSON Modal -->
+  <div id="import-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="panel-header">
+        <h2>Import <code>recap_script.json</code></h2>
+        <button id="close-import-btn" class="btn btn-xs btn-ghost">✕</button>
+      </div>
+      <p class="muted small">Paste the JSON returned from Gemini, ChatGPT, or Antigravity below (UTF-8 Myanmar Unicode).</p>
+      <textarea id="import-json-textarea" rows="12" placeholder='{"segments": [{"id": 1, "start": 0.4, "end": 4.2, "burmese_narration": "...", "subtitle_text": "..."}]}'></textarea>
+      <div class="modal-actions">
+        <button id="cancel-import-btn" class="btn btn-ghost">Cancel</button>
+        <button id="confirm-import-btn" class="btn btn-primary">Import & Validate</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Remote Backend Modal (for Vercel / Split Frontend+Backend Deployments) -->
+  <div id="backend-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="panel-header">
+        <h2>Backend Server Connection</h2>
+        <button id="close-backend-btn" class="btn btn-xs btn-ghost">✕</button>
+      </div>
+      <p class="muted small">
+        Leave blank when running locally (<code>http://localhost:8000</code>) or served directly from the Docker container.
+        When hosted on <strong>Vercel</strong>, enter your deployed Docker backend URL (e.g. Railway, Render, or Fly.io).
+      </p>
+      <div class="field" style="margin-bottom: 12px;">
+        <label class="field-label" for="backend-url-input">Backend API Base URL</label>
+        <input id="backend-url-input" type="text" placeholder="https://your-recap-backend.up.railway.app" />
+      </div>
+      <div class="field">
+        <label class="field-label" for="backend-token-input">Optional Access Token (<code>APP_ACCESS_TOKEN</code>)</label>
+        <input id="backend-token-input" type="password" placeholder="Leave blank if not enabled on backend" autocomplete="off" />
+      </div>
+      <div class="modal-actions">
+        <button id="reset-backend-btn" class="btn btn-ghost">Use Same Origin</button>
+        <button id="save-backend-btn" class="btn btn-primary">Save & Connect</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

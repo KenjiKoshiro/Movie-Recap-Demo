@@ -1,0 +1,12 @@
+.venv/
+.git/
+__pycache__/
+*.pyc
+.env
+work/
+output/
+input/*.mp4
+input/*.mkv
+input/*.mov
+models/*.onnx
+recap-skill.zip

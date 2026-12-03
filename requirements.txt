@@ -1,0 +1,15 @@
+# Core recap-skill pipeline dependencies
+edge-tts>=6.1.12
+faster-whisper>=1.0.3
+onnxruntime>=1.18.0
+opencv-python-headless>=4.9.0
+pillow>=10.0.0
+numpy>=1.26.0
+imageio-ffmpeg>=0.5.1
+
+# Web application & cloud API dependencies
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+python-multipart>=0.0.9
+python-dotenv>=1.0.1
+httpx>=0.27.0
