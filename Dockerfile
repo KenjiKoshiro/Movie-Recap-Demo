@@ -1,11 +1,14 @@
-# Cloud-ready container for Recap-Videos Studio (powered by recap-skill)
+# Cloud-ready container for Recap-Videos Studio (Hugging Face Spaces, Railway, Render, VPS)
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONUTF8=1 \
     HOST=0.0.0.0 \
-    PORT=8000
+    PORT=7860 \
+    HOME=/home/user \
+    HF_HOME=/home/user/.cache/huggingface \
+    XDG_CACHE_HOME=/home/user/.cache
 
 # Install FFmpeg, Myanmar Unicode fonts (Noto Sans Myanmar for libass), and OpenCV runtime libs
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -18,6 +21,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && fc-cache -fv \
     && rm -rf /var/lib/apt/lists/*
 
+# Non-root user (UID 1000) required by Hugging Face Docker Spaces
+RUN useradd -m -u 1000 user
+
 WORKDIR /app
 
 COPY requirements.txt ./
@@ -28,12 +34,15 @@ COPY .agents ./.agents
 COPY web ./web
 COPY run_web.py ./
 
-# Runtime storage directories (mount persistent volumes in cloud/VPS deployments)
-RUN mkdir -p /app/input /app/work /app/output /app/models
+# Create writable runtime directories owned by non-root user
+RUN mkdir -p /app/input /app/work /app/output /app/models /home/user/.cache/huggingface \
+    && chown -R user:user /app /home/user
 
-EXPOSE 8000
+USER user
 
-HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \
-  CMD curl -fsS "http://127.0.0.1:${PORT:-8000}/api/health" || exit 1
+EXPOSE 7860
 
-CMD ["sh", "-c", "uvicorn web.app:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips='*'"]
+HEALTHCHECK --interval=30s --timeout=10s --start-period=25s --retries=3 \
+  CMD curl -fsS "http://127.0.0.1:${PORT:-7860}/api/health" || exit 1
+
+CMD ["sh", "-c", "uvicorn web.app:app --host 0.0.0.0 --port ${PORT:-7860} --proxy-headers --forwarded-allow-ips='*'"]

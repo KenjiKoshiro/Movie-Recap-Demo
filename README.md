@@ -1,3 +1,13 @@
+---
+title: Movie Recap Studio
+emoji: 🎬
+colorFrom: yellow
+colorTo: red
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # Recap-Videos Studio (`recap-skill`)
 
 Cloud-ready web application and CLI workspace for generating Burmese-language video recaps powered by the 6-stage `recap-skill` pipeline in `.agents/skills/recap-skill/`.
