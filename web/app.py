@@ -67,6 +67,11 @@ def verify_access(
 
 
 # --- Pydantic Request Schemas ---
+class ChunkUploadInitRequest(BaseModel):
+    filename: str
+    total_size: int = Field(ge=1)
+
+
 class FromInputRequest(BaseModel):
     filename: str
 
@@ -178,6 +183,85 @@ def list_input_videos() -> dict[str, Any]:
 @app.get("/api/jobs", dependencies=[Depends(verify_access)])
 def list_jobs() -> dict[str, Any]:
     return {"jobs": job_manager.list_jobs()}
+
+
+@app.post("/api/jobs/upload/init", dependencies=[Depends(verify_access)])
+def init_chunked_upload(req: ChunkUploadInitRequest) -> dict[str, Any]:
+    if not req.filename.strip():
+        raise HTTPException(status_code=400, detail="Missing filename.")
+    ext = Path(req.filename).suffix.lower()
+    if ext not in ALLOWED_VIDEO_EXTS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported video type '{ext}'. Allowed: {', '.join(sorted(ALLOWED_VIDEO_EXTS))}",
+        )
+    max_bytes = MAX_UPLOAD_MB * 1024 * 1024
+    if req.total_size > max_bytes:
+        raise HTTPException(
+            status_code=413,
+            detail=f"File ({req.total_size / (1024 * 1024):.1f} MB) exceeds MAX_UPLOAD_MB ({MAX_UPLOAD_MB} MB).",
+        )
+
+    temp_job = job_manager.create_job(req.filename, Path("pending"))
+    job_id = temp_job["id"]
+    dest = job_manager.job_dir(job_id) / f"source{ext}"
+    dest.write_bytes(b"")
+
+    raw = job_manager._load_raw_job(job_id)
+    raw["video_path"] = str(dest.resolve())
+    raw["status"] = "uploading"
+    job_manager._save_job(raw)
+    job_manager.append_log(
+        job_id,
+        f"[Upload] Initialized chunked upload for {req.filename} ({req.total_size / (1024 * 1024):.2f} MB)",
+    )
+    return {"job_id": job_id, "filename": dest.name}
+
+
+@app.post("/api/jobs/upload/{job_id}/chunk", dependencies=[Depends(verify_access)])
+async def upload_video_chunk(
+    job_id: str,
+    offset: int = Query(..., ge=0),
+    chunk: UploadFile = File(...),
+) -> dict[str, Any]:
+    try:
+        raw = job_manager._load_raw_job(job_id)
+    except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    dest = Path(raw["video_path"])
+    if not dest.exists():
+        raise HTTPException(status_code=404, detail="Upload target missing.")
+
+    max_bytes = MAX_UPLOAD_MB * 1024 * 1024
+    data = await chunk.read()
+    if offset + len(data) > max_bytes:
+        raise HTTPException(status_code=413, detail=f"File exceeds MAX_UPLOAD_MB ({MAX_UPLOAD_MB} MB).")
+
+    with dest.open("r+b") as fh:
+        fh.seek(offset)
+        fh.write(data)
+
+    return {"job_id": job_id, "received_bytes": offset + len(data)}
+
+
+@app.post("/api/jobs/upload/{job_id}/complete", dependencies=[Depends(verify_access)])
+def complete_chunked_upload(job_id: str) -> dict[str, Any]:
+    try:
+        raw = job_manager._load_raw_job(job_id)
+    except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    dest = Path(raw["video_path"])
+    if not dest.exists() or dest.stat().st_size == 0:
+        job_manager.delete_job(job_id)
+        raise HTTPException(status_code=400, detail="Uploaded video file is empty.")
+
+    raw["status"] = "idle"
+    job_manager._save_job(raw)
+    size_mb = dest.stat().st_size / (1024 * 1024)
+    job_manager.append_log(job_id, f"[Upload] Completed import ({size_mb:.2f} MB) -> {dest.name}")
+    return {"job": job_manager.get_job(job_id)}
 
 
 @app.post("/api/jobs/upload", dependencies=[Depends(verify_access)])
@@ -458,6 +542,15 @@ async def run_stage6(job_id: str, req: Stage6Request) -> dict[str, Any]:
 
 
 # --- Media Serving (Scoped to Job Directory / Output) ---
+@app.get("/api/jobs/{job_id}/source", dependencies=[Depends(verify_access)])
+def serve_source_video(job_id: str) -> FileResponse:
+    job = job_manager.get_job(job_id)
+    src = Path(job["video_path"]) if job.get("video_path") else None
+    if not src or not src.exists():
+        raise HTTPException(status_code=404, detail="Source video not found.")
+    return FileResponse(src, media_type="video/mp4")
+
+
 @app.get("/api/jobs/{job_id}/keyframes/{filename}", dependencies=[Depends(verify_access)])
 def serve_keyframe(job_id: str, filename: str) -> FileResponse:
     safe = ensure_safe_filename(filename)

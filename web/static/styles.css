@@ -874,6 +874,18 @@ input[type="range"] {
   background: #000;
 }
 
+.source-preview-wrap {
+  margin-bottom: 14px;
+}
+
+.source-video {
+  width: 100%;
+  max-height: 300px;
+  border-radius: var(--radius-sm);
+  background: #000;
+  border: 1px solid var(--border);
+}
+
 .verify-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));

@@ -40,15 +40,20 @@
       <aside class="sidebar">
         <section class="panel upload-panel">
           <div class="panel-header">
-            <h2>New Recap Project</h2>
+            <h2>Import Video</h2>
             <span id="max-upload-label" class="muted small">MP4 / MKV / MOV</span>
           </div>
+          <input id="video-file-input" type="file" accept=".mp4,.mkv,.mov,.webm,.avi,.m4v,video/*" hidden />
           <div id="dropzone" class="dropzone" tabindex="0">
-            <input id="video-file-input" type="file" accept=".mp4,.mkv,.mov,.webm,.avi,.m4v,video/*" hidden />
             <div class="dropzone-icon">🎬</div>
             <div class="dropzone-title">Drop source video here</div>
             <div class="dropzone-hint">or click to browse from your device</div>
+            <button id="browse-video-btn" type="button" class="btn btn-sm btn-primary" style="margin-top: 10px;">Choose Video File</button>
           </div>
+          <label class="checkbox-label small" style="margin-top: 8px; padding-bottom: 0;">
+            <input id="auto-start-stage1" type="checkbox" checked />
+            <span>Auto-start Stage 1 analysis after import</span>
+          </label>
           <div id="upload-progress-wrap" class="progress-wrap hidden">
             <div class="progress-label">
               <span id="upload-filename">Uploading...</span>
@@ -56,14 +61,7 @@
             </div>
             <div class="progress-bar"><div id="upload-bar-fill" class="progress-fill"></div></div>
           </div>
-
-          <div id="input-videos-section" class="input-videos hidden">
-            <label class="field-label" for="input-video-select">Or pick from server <code>input/</code></label>
-            <div class="inline-row">
-              <select id="input-video-select"></select>
-              <button id="use-input-btn" class="btn btn-sm btn-secondary">Load</button>
-            </div>
-          </div>
+          <div id="upload-error-box" class="alert alert-error hidden" style="margin-top: 10px; margin-bottom: 0;"></div>
         </section>
 
         <section class="panel jobs-panel">
@@ -146,6 +144,10 @@
                 <p class="muted">Extracts audio, detects the spoken source language with <code>faster-whisper</code>, and samples visual keyframes.</p>
               </div>
               <button id="run-stage1-btn" class="btn btn-primary">Run Stage 1 Analysis</button>
+            </div>
+
+            <div id="s1-source-wrap" class="source-preview-wrap hidden">
+              <video id="s1-source-video" controls preload="metadata" class="source-video"></video>
             </div>
 
             <div class="controls-grid">

@@ -125,24 +125,6 @@ async function loadHealth() {
   }
 }
 
-async function loadInputVideos() {
-  try {
-    const data = await api("/api/input-videos");
-    const list = data.videos || [];
-    const wrap = $("#input-videos-section");
-    if (!list.length) {
-      wrap.classList.add("hidden");
-      return;
-    }
-    wrap.classList.remove("hidden");
-    $("#input-video-select").innerHTML = list
-      .map((v) => `<option value="${escapeHtml(v.filename)}">${escapeHtml(v.filename)} (${v.size_mb} MB)</option>`)
-      .join("");
-  } catch {
-    // Ignore if locked before token entry
-  }
-}
-
 async function loadJobs(preserveSelection = true) {
   try {
     const data = await api("/api/jobs");
@@ -199,51 +181,112 @@ function renderJobsList() {
   });
 }
 
-// --- Upload Handling ---
-function uploadVideoFile(file) {
-  const form = new FormData();
-  form.append("file", file);
+// --- Chunked Upload Handling (works reliably even for >100 MB videos over Cloudflare Tunnel) ---
+const UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024; // 8 MB chunks
 
-  $("#upload-progress-wrap").classList.remove("hidden");
-  $("#upload-filename").textContent = file.name;
+async function uploadVideoFile(file) {
+  const errBox = $("#upload-error-box");
+  errBox.classList.add("hidden");
+  errBox.textContent = "";
+
+  const ext = (file.name.includes(".") ? file.name.slice(file.name.lastIndexOf(".")) : "").toLowerCase();
+  const allowed = [".mp4", ".mkv", ".mov", ".webm", ".avi", ".m4v"];
+  if (!allowed.includes(ext)) {
+    const msg = `Unsupported video format "${ext || "unknown"}". Please import MP4, MKV, MOV, WEBM, AVI, or M4V.`;
+    errBox.textContent = msg;
+    errBox.classList.remove("hidden");
+    toast(msg, "err");
+    return;
+  }
+
+  const progWrap = $("#upload-progress-wrap");
+  const totalMb = (file.size / (1024 * 1024)).toFixed(1);
+  progWrap.classList.remove("hidden");
+  $("#upload-filename").textContent = `Importing ${file.name} (${totalMb} MB)...`;
   $("#upload-pct").textContent = "0%";
   $("#upload-bar-fill").style.width = "0%";
 
-  const xhr = new XMLHttpRequest();
-  xhr.open("POST", apiUrl("/api/jobs/upload"));
-  if (state.accessToken) xhr.setRequestHeader("X-Access-Token", state.accessToken);
+  let createdJobId = null;
+  try {
+    // 1. Initialize chunked upload session
+    const initRes = await api("/api/jobs/upload/init", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        filename: file.name,
+        total_size: file.size,
+      }),
+    });
+    createdJobId = initRes.job_id;
 
-  xhr.upload.onprogress = (ev) => {
-    if (ev.lengthComputable) {
-      const pct = Math.round((ev.loaded / ev.total) * 100);
+    // 2. Upload file in 8 MB slices
+    let offset = 0;
+    while (offset < file.size) {
+      const end = Math.min(file.size, offset + UPLOAD_CHUNK_BYTES);
+      const slice = file.slice(offset, end);
+      const form = new FormData();
+      form.append("chunk", slice, "chunk.bin");
+
+      await api(`/api/jobs/upload/${encodeURIComponent(createdJobId)}/chunk?offset=${offset}`, {
+        method: "POST",
+        body: form,
+      });
+
+      offset = end;
+      const pct = Math.min(99, Math.round((offset / file.size) * 100));
+      const sentMb = (offset / (1024 * 1024)).toFixed(1);
+      $("#upload-filename").textContent = `${file.name} (${sentMb} / ${totalMb} MB)`;
       $("#upload-pct").textContent = `${pct}%`;
       $("#upload-bar-fill").style.width = `${pct}%`;
     }
-  };
 
-  xhr.onload = async () => {
-    $("#upload-progress-wrap").classList.add("hidden");
-    if (xhr.status >= 200 && xhr.status < 300) {
-      const data = JSON.parse(xhr.responseText);
-      toast(`Uploaded ${file.name}`);
-      await loadJobs(false);
-      await selectJob(data.job.id, true);
-      setStage(1);
-    } else {
-      let msg = `Upload failed (${xhr.status})`;
-      try {
-        msg = JSON.parse(xhr.responseText).detail || msg;
-      } catch {}
-      toast(msg, "err");
+    // 3. Finalize upload
+    const doneRes = await api(`/api/jobs/upload/${encodeURIComponent(createdJobId)}/complete`, {
+      method: "POST",
+    });
+    $("#upload-pct").textContent = "100%";
+    $("#upload-bar-fill").style.width = "100%";
+
+    toast(`Imported ${file.name}`);
+    await loadJobs(false);
+    await selectJob(doneRes.job.id, true);
+    setStage(1);
+
+    if ($("#auto-start-stage1")?.checked) {
+      await triggerStage1();
     }
-  };
+  } catch (err) {
+    if (createdJobId) {
+      api(`/api/jobs/${encodeURIComponent(createdJobId)}`, { method: "DELETE" }).catch(() => {});
+    }
+    const msg = `Import failed: ${err.message}`;
+    errBox.textContent = msg;
+    errBox.classList.remove("hidden");
+    toast(msg, "err");
+  } finally {
+    setTimeout(() => progWrap.classList.add("hidden"), 600);
+  }
+}
 
-  xhr.onerror = () => {
-    $("#upload-progress-wrap").classList.add("hidden");
-    toast("Network error while uploading video.", "err");
-  };
-
-  xhr.send(form);
+async function triggerStage1() {
+  if (!state.activeJobId) return;
+  try {
+    const data = await api(`/api/jobs/${state.activeJobId}/stage1`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        whisper_model: $("#s1-whisper-model").value,
+        device: $("#s1-device").value,
+        max_keyframes: Number($("#s1-keyframes").value) || 12,
+        skip_asr: $("#s1-skip-asr").checked,
+      }),
+    });
+    state.activeJob = data.job;
+    renderJobState();
+    toast("Stage 1 analysis started...");
+  } catch (err) {
+    toast(err.message, "err");
+  }
 }
 
 // --- Job Selection & Live Updates ---
@@ -383,6 +426,18 @@ async function hydrateJobArtifacts() {
   const job = state.activeJob;
   if (!job) return;
   const art = job.artifacts || {};
+
+  // Source video preview in Stage 1
+  const srcWrap = $("#s1-source-wrap");
+  const srcVideo = $("#s1-source-video");
+  if (srcWrap && srcVideo) {
+    const nextSrc = mediaUrl(`/api/jobs/${job.id}/source`);
+    srcWrap.classList.remove("hidden");
+    if (srcVideo.dataset.jobId !== job.id) {
+      srcVideo.dataset.jobId = job.id;
+      srcVideo.src = nextSrc;
+    }
+  }
 
   // Stage 1 artifacts
   if (art.has_transcript) {
@@ -656,7 +711,6 @@ function wireEvents() {
     closeBackendModal();
     toast("Switched to same-origin backend");
     await loadHealth();
-    await loadInputVideos();
     await loadJobs(false);
   });
   $("#save-backend-btn").addEventListener("click", async () => {
@@ -669,7 +723,6 @@ function wireEvents() {
     closeBackendModal();
     toast("Backend settings saved");
     await loadHealth();
-    await loadInputVideos();
     await loadJobs(false);
   });
 
@@ -678,14 +731,18 @@ function wireEvents() {
     state.accessToken = $("#access-token-input").value.trim();
     localStorage.setItem("recap_access_token", state.accessToken);
     toast("Access token saved");
-    await loadInputVideos();
     await loadJobs(false);
   });
 
-  // Upload dropzone
+  // Upload dropzone (import video only)
   const dz = $("#dropzone");
   const fileInput = $("#video-file-input");
+  const browseBtn = $("#browse-video-btn");
   dz.addEventListener("click", () => fileInput.click());
+  browseBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    fileInput.click();
+  });
   dz.addEventListener("dragover", (e) => {
     e.preventDefault();
     dz.classList.add("dragover");
@@ -701,25 +758,6 @@ function wireEvents() {
     const file = fileInput.files?.[0];
     if (file) uploadVideoFile(file);
     fileInput.value = "";
-  });
-
-  // Load from server input/
-  $("#use-input-btn").addEventListener("click", async () => {
-    const filename = $("#input-video-select").value;
-    if (!filename) return;
-    try {
-      const data = await api("/api/jobs/from-input", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ filename }),
-      });
-      toast(`Loaded ${filename}`);
-      await loadJobs(false);
-      await selectJob(data.job.id, true);
-      setStage(1);
-    } catch (err) {
-      toast(err.message, "err");
-    }
   });
 
   $("#refresh-jobs-btn").addEventListener("click", () => loadJobs(true));
@@ -749,26 +787,7 @@ function wireEvents() {
   });
 
   // Stage 1
-  $("#run-stage1-btn").addEventListener("click", async () => {
-    if (!state.activeJobId) return;
-    try {
-      const data = await api(`/api/jobs/${state.activeJobId}/stage1`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          whisper_model: $("#s1-whisper-model").value,
-          device: $("#s1-device").value,
-          max_keyframes: Number($("#s1-keyframes").value) || 12,
-          skip_asr: $("#s1-skip-asr").checked,
-        }),
-      });
-      state.activeJob = data.job;
-      renderJobState();
-      toast("Stage 1 analysis started...");
-    } catch (err) {
-      toast(err.message, "err");
-    }
-  });
+  $("#run-stage1-btn").addEventListener("click", () => triggerStage1());
 
   // Stage 2: Gemini Auto-Translate
   $("#run-stage2-btn").addEventListener("click", async () => {
@@ -1011,6 +1030,5 @@ function wireEvents() {
 (async function init() {
   wireEvents();
   await loadHealth();
-  await loadInputVideos();
   await loadJobs(false);
 })();
